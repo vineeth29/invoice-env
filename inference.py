@@ -5,9 +5,10 @@ Uses an OpenAI-compatible LLM to act as the invoice processing agent.
 Follows STRICT output format required by OpenEnv hackathon.
 
 Required environment variables:
-    API_BASE_URL  — OpenAI-compatible API endpoint
+    API_BASE_URL  — OpenAI-compatible API endpoint (injected by hackathon LiteLLM proxy)
+    API_KEY       — API key for the LiteLLM proxy (injected by hackathon)
     MODEL_NAME    — Model identifier (e.g., meta-llama/Llama-3-8B-Instruct)
-    HF_TOKEN      — Hugging Face token for API access
+    HF_TOKEN      — Hugging Face token (fallback if API_KEY not set)
 
 Output format (EXACT — format errors = disqualification):
     [START] task=<task_name> env=<env_name> model=<model_name>
@@ -42,6 +43,7 @@ except ImportError:
 ENV_NAME = "invoice_env"
 ENV_BASE_URL = os.environ.get("ENV_BASE_URL", "http://localhost:8000")
 API_BASE_URL = os.environ.get("API_BASE_URL", "https://api.openai.com/v1")
+API_KEY = os.environ.get("API_KEY", "")  # Hackathon LiteLLM proxy key
 MODEL_NAME = os.environ.get("MODEL_NAME", "gpt-4o-mini")
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
 
@@ -57,10 +59,18 @@ class InvoiceAgent:
 
     def __init__(self):
         """Initialize the agent with OpenAI client."""
+        # Priority: API_KEY (hackathon proxy) > HF_TOKEN > OPENAI_API_KEY > dummy
+        api_key = (
+            API_KEY
+            or HF_TOKEN
+            or os.environ.get("OPENAI_API_KEY", "dummy")
+        )
         self.client = OpenAI(
             base_url=API_BASE_URL,
-            api_key=HF_TOKEN or os.environ.get("OPENAI_API_KEY", "dummy"),
+            api_key=api_key,
         )
+        print(f"[CONFIG] api_key={'set (' + api_key[:8] + '...)' if api_key and api_key != 'dummy' else 'NOT SET'}")
+        print(f"[CONFIG] base_url={API_BASE_URL}")
         self.model = MODEL_NAME
 
     def decide_action(
@@ -98,6 +108,7 @@ class InvoiceAgent:
 
         except Exception as e:
             # Fallback: use heuristic if LLM fails
+            print(f"[LLM_ERROR] {type(e).__name__}: {e}", file=sys.stderr)
             return self._heuristic_action(observation, task_name)
 
     def _build_system_prompt(self, task_name: str) -> str:
